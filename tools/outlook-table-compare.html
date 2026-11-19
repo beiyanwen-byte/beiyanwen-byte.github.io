@@ -462,45 +462,38 @@
         }
 
         function parseData(text, separator, hasNoColumn) {
-            if (!text.trim()) return [];
-            const lines = text.trim().split('\n');
             const result = [];
-            
-            lines.forEach(line => {
-                if (!line.trim()) return;
+            for (const original of text.split(/\r?\n/)) {
+                if (!original.trim()) continue;
                 let parts;
-                if (separator === '\\t') {
-                    parts = line.split('\t');
+                if (original.includes('\t')) {
+                    // Outlook and Excel usually copy columns as tabs.
+                    parts = original.split('\t');
+                } else if ((separator === '|' || separator === ',') && original.includes(separator)) {
+                    const row = separator === '|'
+                        ? original.trim().replace(/^\||\|$/g, '')
+                        : original;
+                    parts = row.split(separator);
                 } else {
-                    parts = line.split(separator);
-                }
-                
-                const values = parts.map(v => v.trim()).filter(v => v !== '' || v === ' ');
-                if (values.length < 2) return;
-
-                let key, value;
-                if (hasNoColumn) {
-                    // 假设：No(0), Key(1), Value(2)
-                    if (values.length >= 3) {
-                        key = values[1];
-                        value = values[2];
-                    } else {
-                        // 如果只有两列，但用户勾选了有 No，则第一列是 No，第二列是 Key，Value 为空
-                        key = values[0];
-                        value = '';
-                    }
-                } else {
-                    // 假设：Key(0), Value(1)
-                    key = values[0];
-                    value = values[1] || '';
+                    // Split off the key and keep any spaces within the value.
+                    let row = original.trimStart();
+                    const numbered = hasNoColumn && /^(\d+|no\.?) +\S+ +/i.exec(row);
+                    if (numbered) row = row.slice(numbered[1].length).trimStart();
+                    const match = /^(\S+) +(.*)$/.exec(row);
+                    if (!match) continue;
+                    parts = numbered ? [numbered[1], match[1], match[2]] : match.slice(1);
                 }
 
-                result.push({
-                    original: line,
-                    key: key,
-                    value: value
-                });
-            });
+                const values = parts.map(value => value.trim());
+                const hasIndex = values.length >= 3 && hasNoColumn && /^\d+$/.test(values[0]);
+                const isHeader = (key, value) =>
+                    /^key$/i.test(key) && /^value$/i.test(value);
+                if (isHeader(values[0], values[1]) ||
+                    (/^no\.?$/i.test(values[0]) && isHeader(values[1], values[2]))) continue;
+                const key = values[hasIndex ? 1 : 0];
+                const value = values[hasIndex ? 2 : 1];
+                if (key && value !== undefined) result.push({ original, key, value });
+            }
             return result;
         }
 
@@ -645,11 +638,15 @@
             const separator = document.getElementById('separator').value;
             const hasNoColumn = document.getElementById('hasNoColumn').checked;
             
-            const dataA = parseData(document.getElementById('dataA').value, separator, hasNoColumn);
-            const dataB = parseData(document.getElementById('dataB').value, separator, hasNoColumn);
+            const textA = document.getElementById('dataA').value;
+            const textB = document.getElementById('dataB').value;
+            const dataA = parseData(textA, separator, hasNoColumn);
+            const dataB = parseData(textB, separator, hasNoColumn);
 
             if (dataA.length === 0 && dataB.length === 0) {
-                alert('请输入数据！');
+                alert(textA.trim() || textB.trim()
+                    ? '未识别到数据行，请检查 Key 和 Value 之间的分隔符。'
+                    : '请在 A 或 B 中输入数据。');
                 return;
             }
 
